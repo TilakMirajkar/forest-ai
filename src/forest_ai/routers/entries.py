@@ -7,9 +7,22 @@ from forest_ai.deps import get_current_user
 from forest_ai.models.entry import Entry
 from forest_ai.models.user import User
 from forest_ai.schemas.entry import EntryCreate, EntryOut, EntryUpdate
+from forest_ai.services.analysis import AnalysisError, analyze_entry
 from forest_ai.services.embeddings import try_embed
 
 router = APIRouter(prefix="/entries", tags=["entries"])
+
+
+def _apply_analysis(entry: Entry) -> None:
+    """Ask the local model for mood and insight. A failure never blocks saving."""
+    try:
+        result = analyze_entry(entry.content)
+    except AnalysisError:
+        entry.analysis_status = "failed"
+        return
+    entry.mood = result.mood_score
+    entry.analysis = result.model_dump()
+    entry.analysis_status = "done"
 
 
 def _get_owned_entry(entry_id: int, db: Session, user: User) -> Entry:
@@ -29,9 +42,11 @@ def create_entry(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    entry = Entry(user_id=user.id, **payload.model_dump())
+    entry = Entry(user_id=user.id, content=payload.content)
     entry.embedding = try_embed(payload.content)
     db.add(entry)
+    db.commit()
+    _apply_analysis(entry)
     db.commit()
     db.refresh(entry)
     return entry
@@ -77,6 +92,7 @@ def update_entry(
 
     if payload.content is not None:
         entry.embedding = try_embed(payload.content)
+        _apply_analysis(entry)
     
     db.commit()
     db.refresh(entry)

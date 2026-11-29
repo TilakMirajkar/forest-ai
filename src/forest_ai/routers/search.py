@@ -39,6 +39,8 @@ def semantic_search(
             id=entry.id,
             content=entry.content,
             mood=entry.mood,
+            analysis=entry.analysis,
+            analysis_status=entry.analysis_status,
             created_at=entry.created_at,
             updated_at=entry.updated_at,
             distance=round(float(dist), 4),

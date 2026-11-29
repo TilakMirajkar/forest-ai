@@ -74,3 +74,25 @@ def weekly_summary(
         best_day=to_highlight(best),
         hardest_day=to_highlight(hardest),
     )
+
+from forest_ai.services.analysis import AnalysisError, write_weekly_narrative  # noqa: E402
+from forest_ai.services.weekly_report import build_stats, weekly_inputs  # noqa: E402
+
+
+@router.get("/weekly-report")
+def weekly_report(
+    end_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    end_date = end_date or date.today()
+    start, end, current, previous = weekly_inputs(db, user.id, end_date)
+    stats = build_stats(current, start, end, previous)
+
+    narrative = None
+    if current:
+        try:
+            narrative = write_weekly_narrative(stats)
+        except AnalysisError:
+            narrative = None  # stats still returned if the model is down
+    return {"stats": stats, "narrative": narrative}

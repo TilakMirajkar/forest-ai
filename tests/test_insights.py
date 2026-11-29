@@ -1,38 +1,19 @@
-from datetime import date
+from datetime import date, datetime
 
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import text
+from tests.helpers import insert_entry, user_id_for
 
-from forest_ai.db.session import engine
-from forest_ai.main import app
-
-client = TestClient(app)
+END = "2020-01-07"
 
 
-@pytest.fixture(autouse=True)
-def clean_tables():
-    with engine.begin() as conn:
-        conn.execute(text("TRUNCATE users, entries RESTART IDENTITY CASCADE"))
-    yield
+def _at(day: date, hour: int = 12) -> datetime:
+    return datetime(day.year, day.month, day.day, hour)
 
 
-def _auth_headers(email: str) -> dict[str, str]:
-    client.post("/auth/register", json={"email": email, "password": "password123"})
-    login = client.post(
-        "/auth/token",
-        data={"username": email, "password": "password123"},
-    )
-    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+def test_summary_with_no_entries(client, auth):
+    headers = auth("ins1@example.com")
 
+    body = client.get(f"/insights/summary?end_date={END}", headers=headers).json()
 
-def test_summary_with_no_entries():
-    headers = _auth_headers("ins1@example.com")
-
-    response = client.get("/insights/summary", headers=headers)
-
-    assert response.status_code == 200
-    body = response.json()
     assert body["entry_count"] == 0
     assert body["active_days"] == 0
     assert body["average_mood"] is None
@@ -40,13 +21,15 @@ def test_summary_with_no_entries():
     assert body["hardest_day"] is None
 
 
-def test_summary_counts_and_averages():
-    headers = _auth_headers("ins2@example.com")
-    client.post("/entries", json={"content": "a", "mood": 4}, headers=headers)
-    client.post("/entries", json={"content": "b", "mood": 8}, headers=headers)
-    client.post("/entries", json={"content": "c"}, headers=headers)
+def test_summary_counts_and_averages(client, auth):
+    headers = auth("ins2@example.com")
+    uid = user_id_for("ins2@example.com")
+    day = date(2020, 1, 6)
+    insert_entry(uid, 4, _at(day, 9))
+    insert_entry(uid, 8, _at(day, 18))
+    insert_entry(uid, None, _at(day, 20))  # not analysed: not rated
 
-    body = client.get("/insights/summary", headers=headers).json()
+    body = client.get(f"/insights/summary?end_date={END}", headers=headers).json()
 
     assert body["entry_count"] == 3
     assert body["active_days"] == 1
@@ -55,27 +38,24 @@ def test_summary_counts_and_averages():
     assert body["hardest_day"]["average_mood"] == 6.0
 
 
-def test_summary_ignores_entries_outside_range():
-    headers = _auth_headers("ins3@example.com")
-    client.post("/entries", json={"content": "today", "mood": 7}, headers=headers)
+def test_summary_ignores_entries_outside_range(client, auth):
+    headers = auth("ins3@example.com")
+    insert_entry(user_id_for("ins3@example.com"), 7, _at(date(2026, 11, 20)))
 
-    # A window ending 30 days ago contains none of today's entries
-    body = client.get(
-        "/insights/summary?end_date=2020-01-07", headers=headers
-    ).json()
+    body = client.get(f"/insights/summary?end_date={END}", headers=headers).json()
 
     assert body["entry_count"] == 0
     assert body["from_date"] == "2020-01-01"
-    assert body["to_date"] == "2020-01-07"
+    assert body["to_date"] == END
 
 
-def test_summary_only_includes_own_entries():
-    alice = _auth_headers("ins4@example.com")
-    bob = _auth_headers("ins5@example.com")
-    client.post("/entries", json={"content": "a", "mood": 3}, headers=alice)
-    client.post("/entries", json={"content": "b", "mood": 9}, headers=bob)
+def test_summary_only_includes_own_entries(client, auth):
+    alice = auth("ins4@example.com")
+    bob = auth("ins5@example.com")
+    insert_entry(user_id_for("ins4@example.com"), 3, _at(date(2020, 1, 5)))
+    insert_entry(user_id_for("ins5@example.com"), 9, _at(date(2020, 1, 5)))
 
-    body = client.get("/insights/summary", headers=alice).json()
+    body = client.get(f"/insights/summary?end_date={END}", headers=alice).json()
 
     assert body["entry_count"] == 1
     assert body["average_mood"] == 3.0

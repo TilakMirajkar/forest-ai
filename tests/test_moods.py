@@ -1,35 +1,21 @@
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import text
+from datetime import date, datetime
 
-from forest_ai.db.session import engine
-from forest_ai.main import app
+from tests.helpers import insert_entry, user_id_for
 
-client = TestClient(app)
+DAY = date(2026, 1, 10)
 
 
-@pytest.fixture(autouse=True)
-def clean_tables():
-    with engine.begin() as conn:
-        conn.execute(text("TRUNCATE users, entries RESTART IDENTITY CASCADE"))
-    yield
+def _at(hour: int = 12) -> datetime:
+    return datetime(DAY.year, DAY.month, DAY.day, hour)
 
 
-def _auth_headers(email: str) -> dict[str, str]:
-    client.post("/auth/register", json={"email": email, "password": "password123"})
-    login = client.post(
-        "/auth/token",
-        data={"username": email, "password": "password123"},
-    )
-    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+def test_trends_average_mood_per_day(client, auth):
+    headers = auth("mood1@example.com")
+    uid = user_id_for("mood1@example.com")
+    insert_entry(uid, 4, _at(9))
+    insert_entry(uid, 8, _at(18))
 
-
-def test_trends_average_mood_per_day():
-    headers = _auth_headers("mood1@example.com")
-    client.post("/entries", json={"content": "a", "mood": 4}, headers=headers)
-    client.post("/entries", json={"content": "b", "mood": 8}, headers=headers)
-
-    response = client.get("/moods/trends", headers=headers)
+    response = client.get(f"/moods/trends?from_date={DAY}&to_date={DAY}", headers=headers)
 
     assert response.status_code == 200
     points = response.json()["points"]
@@ -38,31 +24,32 @@ def test_trends_average_mood_per_day():
     assert points[0]["entry_count"] == 2
 
 
-def test_entries_without_mood_are_ignored():
-    headers = _auth_headers("mood2@example.com")
-    client.post("/entries", json={"content": "no mood"}, headers=headers)
+def test_unrated_entries_are_ignored(client, auth):
+    headers = auth("mood2@example.com")
+    insert_entry(user_id_for("mood2@example.com"), None, _at())
 
-    response = client.get("/moods/trends", headers=headers)
+    response = client.get(f"/moods/trends?from_date={DAY}&to_date={DAY}", headers=headers)
 
     assert response.json()["points"] == []
 
 
-def test_trends_only_include_own_entries():
-    alice = _auth_headers("mood3@example.com")
-    bob = _auth_headers("mood4@example.com")
-    client.post("/entries", json={"content": "a", "mood": 2}, headers=alice)
-    client.post("/entries", json={"content": "b", "mood": 10}, headers=bob)
+def test_trends_only_include_own_entries(client, auth):
+    alice = auth("mood3@example.com")
+    bob = auth("mood4@example.com")
+    insert_entry(user_id_for("mood3@example.com"), 2, _at())
+    insert_entry(user_id_for("mood4@example.com"), 10, _at())
 
-    points = client.get("/moods/trends", headers=alice).json()["points"]
+    points = client.get(f"/moods/trends?from_date={DAY}&to_date={DAY}",
+                        headers=alice).json()["points"]
 
     assert len(points) == 1
     assert points[0]["average_mood"] == 2.0
 
 
-def test_invalid_date_range_is_rejected():
-    headers = _auth_headers("mood5@example.com")
-    response = client.get(
-        "/moods/trends?from_date=2026-02-01&to_date=2026-01-01",
-        headers=headers,
-    )
+def test_invalid_date_range_is_rejected(client, auth):
+    headers = auth("mood5@example.com")
+
+    response = client.get("/moods/trends?from_date=2026-02-01&to_date=2026-01-01",
+                          headers=headers)
+
     assert response.status_code == 400

@@ -1,70 +1,59 @@
-from datetime import date, timedelta
+from datetime import date, datetime
 
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import text
+from tests.helpers import insert_entry, user_id_for
 
-from forest_ai.db.session import engine
-from forest_ai.main import app
-
-client = TestClient(app)
+END = date(2026, 11, 25)  # Wednesday
 
 
-@pytest.fixture(autouse=True)
-def clean_tables():
-    with engine.begin() as conn:
-        conn.execute(text("TRUNCATE users, entries RESTART IDENTITY CASCADE"))
-    yield
+def _at(day: date, hour: int = 12) -> datetime:
+    return datetime(day.year, day.month, day.day, hour)
 
 
-def _auth_headers(email: str) -> dict[str, str]:
-    client.post("/auth/register", json={"email": email, "password": "password123"})
-    login = client.post("/auth/token",
-                        data={"username": email, "password": "password123"})
-    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+def test_patterns_empty_account(client, auth):
+    headers = auth("pat1@example.com")
 
-
-def test_patterns_empty_account():
-    headers = _auth_headers("pat1@example.com")
-    body = client.get("/insights/patterns", headers=headers).json()
+    body = client.get(f"/insights/patterns?end_date={END}", headers=headers).json()
 
     assert len(body["by_weekday"]) == 7
     assert body["lowest_mood_weekday"] is None
     assert body["week_over_week"]["change"] is None
 
 
-def test_lowest_mood_weekday_is_detected(monkeypatch):
-    headers = _auth_headers("pat2@example.com")
-    client.post("/entries", json={"content": "a", "mood": 8}, headers=headers)
+def test_week_over_week_change_is_exact(client, auth):
+    headers = auth("pat2@example.com")
+    uid = user_id_for("pat2@example.com")
+    # Current window Nov 19-25, previous Nov 12-18
+    insert_entry(uid, 8, _at(date(2026, 11, 20)))
+    insert_entry(uid, 6, _at(date(2026, 11, 22)))
+    insert_entry(uid, 6, _at(date(2026, 11, 24)))
+    insert_entry(uid, 4, _at(date(2026, 11, 14)))
 
-    body = client.get("/insights/patterns", headers=headers).json()
+    wow = client.get(f"/insights/patterns?end_date={END}",
+                     headers=headers).json()["week_over_week"]
 
-    today = date.today()
-    expected_index = today.weekday()  # 0 = Monday ... 6 = Sunday
-    assert body["by_weekday"][expected_index]["entry_count"] == 1
-    assert body["lowest_mood_weekday"] == body["by_weekday"][expected_index]["weekday_name"]
-
-
-def test_week_over_week_change():
-    headers = _auth_headers("pat3@example.com")
-    end = date.today()
-    # Entries are stamped at creation time, so we only test the math on
-    # current week averages by writing rated entries now.
-    client.post("/entries", json={"content": "x", "mood": 6}, headers=headers)
-    body = client.get("/insights/patterns", headers=headers).json()
-
-    wow = body["week_over_week"]
-    assert wow["current_average_mood"] == 6.0
-    assert wow["previous_average_mood"] is None
-    assert wow["change"] is None
+    assert wow["current_average_mood"] == 6.67
+    assert wow["previous_average_mood"] == 4.0
+    assert wow["change"] == 2.67
 
 
-def test_patterns_only_include_own_entries():
-    alice = _auth_headers("pat4@example.com")
-    bob = _auth_headers("pat5@example.com")
-    client.post("/entries", json={"content": "a", "mood": 2}, headers=alice)
-    client.post("/entries", json={"content": "b", "mood": 10}, headers=bob)
+def test_lowest_weekday_is_exact(client, auth):
+    headers = auth("pat3@example.com")
+    uid = user_id_for("pat3@example.com")
+    insert_entry(uid, 2, _at(date(2026, 11, 16)))  # Monday
+    insert_entry(uid, 9, _at(date(2026, 11, 18)))  # Wednesday
 
-    body = client.get("/insights/patterns", headers=alice).json()
+    body = client.get(f"/insights/patterns?end_date={END}", headers=headers).json()
+
+    assert body["lowest_mood_weekday"] == "Monday"
+    assert body["by_weekday"][0]["average_mood"] == 2.0
+
+
+def test_patterns_only_include_own_entries(client, auth):
+    alice = auth("pat4@example.com")
+    bob = auth("pat5@example.com")
+    insert_entry(user_id_for("pat4@example.com"), 2, _at(date(2026, 11, 21)))
+    insert_entry(user_id_for("pat5@example.com"), 10, _at(date(2026, 11, 21)))
+
+    body = client.get(f"/insights/patterns?end_date={END}", headers=alice).json()
 
     assert body["week_over_week"]["current_average_mood"] == 2.0
