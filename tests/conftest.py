@@ -36,7 +36,7 @@ def fake_analysis(content: str) -> EntryAnalysis:
 @pytest.fixture(autouse=True)
 def clean_db():
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE users, entries RESTART IDENTITY CASCADE"))
+        conn.execute(text("TRUNCATE users, entries, journals RESTART IDENTITY CASCADE"))
     yield
 
 

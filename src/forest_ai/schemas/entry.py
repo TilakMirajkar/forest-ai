@@ -25,9 +25,11 @@ class EntryAnalysisOut(BaseModel):
 class EntryOut(BaseModel):
     id: int
     content: str
-    mood: int | None  # AI-inferred
+    mood: int | None
     analysis: EntryAnalysisOut | None
     analysis_status: str
+    page_number: int | None = None
+    journal_id: int | None = None
     created_at: datetime
     updated_at: datetime
     model_config = {"from_attributes": True}

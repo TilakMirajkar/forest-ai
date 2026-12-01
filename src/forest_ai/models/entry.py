@@ -25,6 +25,10 @@ class Entry(Base):
     analysis_status: Mapped[str] = mapped_column(
         String(16), default="pending", server_default="pending"
     )
+    journal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("journals.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(768), nullable=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
