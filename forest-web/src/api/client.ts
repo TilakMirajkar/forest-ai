@@ -16,6 +16,14 @@ export class ApiError extends Error {
   }
 }
 
+type UnauthorizedHandler = () => void;
+let onUnauthorized: UnauthorizedHandler | null = null;
+
+/** The auth layer registers a handler so an expired session can sign the user out. */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  onUnauthorized = handler;
+}
+
 /** Calls the backend through the Vite proxy at /api. */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -29,6 +37,15 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (res.status === 204) return undefined as T;
 
   const data = await res.json().catch(() => null);
+
+  // An expired or invalid token ends the session. Login failures (/auth/*) are
+  // handled by the login form, so they are excluded here.
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    tokenStore.clear();
+    onUnauthorized?.();
+    throw new ApiError(401, "Your session ended. Please sign in again.");
+  }
+
   if (!res.ok) {
     const detail = data?.detail;
     const message = typeof detail === "string" ? detail : "Something went wrong";

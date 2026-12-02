@@ -14,8 +14,17 @@ function RequireAuth() {
 }
 
 function AppShell() {
+  const { logout } = useAuth();
   return (
     <div className="mx-auto min-h-dvh max-w-md px-5 pb-28 pt-8">
+      <header className="mb-4 flex justify-end">
+        <button
+          onClick={logout}
+          className="text-sm text-forest opacity-70 transition hover:opacity-100"
+        >
+          Log out
+        </button>
+      </header>
       <Outlet />
       <BottomNav />
     </div>

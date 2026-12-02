@@ -1,9 +1,15 @@
-import { useState, type ReactNode } from "react";
-import { api, tokenStore } from "../api/client";
+import { useEffect, useState, type ReactNode } from "react";
+import { api, setUnauthorizedHandler, tokenStore } from "../api/client";
 import { AuthContext, type AuthState } from "./context";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [authed, setAuthed] = useState(() => !!tokenStore.get());
+
+  // When any request gets a 401, mark the user signed out.
+  useEffect(() => {
+    setUnauthorizedHandler(() => setAuthed(false));
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   const login = async (email: string, password: string) => {
     const body = new URLSearchParams({ username: email, password });
